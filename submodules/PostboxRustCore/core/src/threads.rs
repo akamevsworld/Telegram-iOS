@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use postbox_codec::coding::{self, Object};
+use postbox_codec::coding;
 use postbox_codec::type_hash;
 
 use crate::buffer::{encode_codable, Reader, Writer};
@@ -77,6 +77,11 @@ pub struct ThreadListState {
     pub valid_boundary: Option<ThreadPosition>,
 }
 
+// Swift's decodeIfPresent defaults only missing and null fields. A malformed value invalidates the row.
+fn has_value(reader: &mut coding::Reader<'_>, key: &str) -> bool {
+    reader.contains(key) && !reader.is_nil(key)
+}
+
 impl ThreadListState {
     fn encode(&self) -> Vec<u8> {
         encode_codable(|writer| {
@@ -93,32 +98,60 @@ impl ThreadListState {
 
     fn decode(value: &[u8]) -> Option<Self> {
         let mut reader = coding::Reader::new(value);
-        let boundary = |boundary: Object| {
-            let mut reader = boundary.reader();
-            Some(ThreadPosition { timestamp: reader.i32("t")?, thread: reader.i64("i")?, message: reader.i32("m")? })
+        let data = reader.bytes("d")?.to_vec();
+        let valid_boundary = if has_value(&mut reader, "r") {
+            let mut index = reader.coded_object("r")?.reader();
+            Some(ThreadPosition { timestamp: index.i32("t")?, thread: index.i64("i")?, message: index.i32("m")? })
+        } else {
+            None
         };
-        Some(Self { data: reader.bytes("d")?.to_vec(), valid_boundary: reader.object("r").and_then(boundary) })
+        Some(Self { data, valid_boundary })
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadsSummary {
     pub unread: i32,
     pub has_unmuted_unread: bool,
+    pub tags: Vec<(u32, i32)>,
 }
 
 impl ThreadsSummary {
-    fn encode(self) -> Vec<u8> {
+    pub fn effective_unread_count(&self) -> i32 {
+        i32::from(self.has_unmuted_unread)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
         encode_codable(|writer| {
             writer.i32("u", self.unread);
             writer.bool("h", self.has_unmuted_unread);
-            writer.objects("ts", |_| {});
+            writer.objects("ts", |items| {
+                for &(tag, count) in &self.tags {
+                    items.push(type_hash("ThreadsTagSummary"), |item| {
+                        item.i32("t", tag as i32);
+                        item.i32("c", count);
+                    });
+                }
+            });
         })
     }
 
-    fn decode(value: &[u8]) -> Self {
+    pub fn decode(value: &[u8]) -> Option<Self> {
         let mut reader = coding::Reader::new(value);
-        Self { unread: reader.i32("u").unwrap_or(0), has_unmuted_unread: reader.bool("h").unwrap_or(false) }
+        let mut summary = Self::default();
+        if has_value(&mut reader, "u") {
+            summary.unread = reader.i32("u")?;
+        }
+        if has_value(&mut reader, "h") {
+            summary.has_unmuted_unread = reader.bool("h")?;
+        }
+        if has_value(&mut reader, "ts") {
+            for item in reader.coded("ts", |value| value.objects()).ok()? {
+                let mut item = item.reader();
+                summary.tags.push((item.i32("t")? as u32, item.i32("c")?));
+            }
+        }
+        Some(summary)
     }
 }
 
@@ -230,7 +263,7 @@ impl ThreadTables {
     }
 
     pub fn summary(&self, peer: PeerId) -> Option<ThreadsSummary> {
-        self.value_box.get(self.summaries, &peer_key(peer)).as_deref().map(ThreadsSummary::decode)
+        self.value_box.get(self.summaries, &peer_key(peer)).as_deref().and_then(ThreadsSummary::decode)
     }
 
     pub fn pinned(&self, peer: PeerId) -> Vec<i64> {
@@ -306,9 +339,10 @@ impl ThreadTables {
         let summary = ThreadsSummary {
             unread: unread().count() as i32,
             has_unmuted_unread: unread().any(|item| item.info.muted_until.is_none()),
+            tags: Vec::new(),
         };
         let current = self.summary(peer);
-        if current != Some(summary) {
+        if current.as_ref() != Some(&summary) {
             changes.previous_summaries.insert(peer, current.unwrap_or_default());
             self.value_box.set(self.summaries, &peer_key(peer), &summary.encode());
         }
