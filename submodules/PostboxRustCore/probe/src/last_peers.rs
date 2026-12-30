@@ -1,8 +1,13 @@
+use postbox_codec::coding::Writer;
+use postbox_codec::type_hash;
 use postbox_core::chat_list::ChatInclusion;
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::interface_states::InterfaceState;
+use postbox_core::key::Key;
 use postbox_core::message::flags;
 use postbox_core::postbox::{Error, Transaction};
+use postbox_core::threads::{ThreadListState, ThreadPosition, ThreadsSummary};
+use postbox_core::value_box::{TableSpec, ValueBox};
 use postbox_core::view::{CombinedPart, CombinedView, ContactSelection, ViewKey};
 use serde_json::{json, Value};
 
@@ -10,7 +15,33 @@ use crate::fixtures::text_message;
 use crate::objects::{value, PEER, PRESENCE};
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
 
-fn step(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
+fn legacy_summary(unread: Option<i32>, unmuted: Option<bool>) -> Vec<u8> {
+    let mut writer = Writer::new();
+    if let Some(count) = unread {
+        writer.i32("u", count);
+    }
+    if let Some(flag) = unmuted {
+        writer.bool("h", flag);
+    }
+    writer.finish().expect("short keys")
+}
+
+fn summary_fields(summary: ThreadsSummary) -> Value {
+    json!([summary.unread, summary.has_unmuted_unread, summary.effective_unread_count(), summary.tags])
+}
+
+fn round_trip_summary(row: &Value) -> Value {
+    let bytes = if row[0] == "legacy" {
+        legacy_summary(row[1].as_i64().map(|_| int(&row[1])), row[2].as_bool())
+    } else {
+        let tag = |pair: &Value| (u32::try_from(long(&pair[0])).expect("a 32-bit tag"), int(&pair[1]));
+        let tags = list(&row[3]).iter().map(tag).collect();
+        ThreadsSummary { unread: int(&row[1]), has_unmuted_unread: row[2] == true, tags }.encode()
+    };
+    summary_fields(ThreadsSummary::decode(&bytes).expect("a valid thread summary"))
+}
+
+fn step(tx: &mut Transaction, store: &ValueBox, a: &[Value]) -> Option<Value> {
     let peer = PeerId::from_i64(long(&a[1]));
     let message = |namespace: &Value, id: i32| MessageId { peer, namespace: int(namespace), id };
     match text(&a[0]) {
@@ -27,6 +58,20 @@ fn step(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
                 ChatInclusion::Excluded => Value::Null,
                 ChatInclusion::Included { group, .. } => json!(group),
             });
+        }
+        "badCombined" => {
+            store.set(TableSpec::compact(77), &Key::from_i64(peer.to_i64()), &legacy_summary(Some(1), Some(true)));
+        }
+        "badSummary" => {
+            let mut writer = Writer::new();
+            writer.objects("ts", |tags| tags.push(type_hash("Tag"), |tag| tag.i32("c", 1)));
+            store.set(TableSpec::compact(75), &Key::from_i64(peer.to_i64()), &writer.finish().expect("short keys"));
+        }
+        "combined" => return Some(json!(tx.tables().threads.list_state(peer).map(|state| hex(&state.data)))),
+        "summary" => return Some(tx.tables().threads.summary(peer).map_or(Value::Null, summary_fields)),
+        "repairCombined" => {
+            let state = ThreadListState { data: bytes(&a[2]), valid_boundary: None };
+            tx.set_thread_list_state(peer, Some(&state));
         }
         "pinIndexMessage" => {
             let id = message(&a[3], int(&a[4]));
@@ -76,7 +121,8 @@ fn shown(view: &CombinedView) -> Value {
 
 impl Probe {
     fn last_peer_steps(&mut self, actions: &[Value]) -> Result<Vec<Value>, Error> {
-        self.postbox.transaction(|tx| actions.iter().filter_map(|a| step(tx, list(a))).collect())
+        let store = self.postbox.value_box().clone();
+        self.postbox.transaction(|tx| actions.iter().filter_map(|a| step(tx, &store, list(a))).collect())
     }
 
     fn watch_last_peer(&mut self, key: ViewKey, groups: &[Value]) -> Result<Vec<Value>, Error> {
@@ -92,6 +138,14 @@ impl Probe {
 
     pub fn last_peers(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         match text(&op[1]) {
+            "comparisons" => {
+                let position =
+                    |a: &Value| ThreadPosition { timestamp: int(&a[0]), thread: long(&a[1]), message: int(&a[2]) };
+                let mut indices: Vec<_> = list(&op[2]).iter().map(position).collect();
+                indices.sort_unstable();
+                Ok(vec![indices.iter().map(|i| json!([i.timestamp, i.thread, i.message])).collect()])
+            }
+            "summaries" => Ok(op[2..].iter().map(round_trip_summary).collect()),
             "tx" => self.last_peer_steps(&op[2..]),
             "basic" => self.watch_last_peer(ViewKey::BasicPeer(PeerId::from_i64(long(&op[2]))), &op[3..]),
             "contactWatch" => {

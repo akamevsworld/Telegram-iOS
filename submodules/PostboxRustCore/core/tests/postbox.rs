@@ -3,6 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::{env, fs, process};
 
+use postbox_codec::coding::Writer;
 use postbox_core::additional_chats::AdditionalChat;
 use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
@@ -23,8 +24,8 @@ use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
 use postbox_core::stories::{StoryItem, StoryStatsView};
-use postbox_core::threads::ThreadInfo;
-use postbox_core::value_box::Options;
+use postbox_core::threads::{ThreadInfo, ThreadListState, ThreadsSummary};
+use postbox_core::value_box::{Options, TableSpec};
 use postbox_core::view::{CombinedPart, CombinedView, View, ViewKey};
 
 fn mute_key() -> Key {
@@ -197,6 +198,69 @@ fn a_chat_is_read_up_to_its_highest_id_after_an_import() {
         assert_eq!((top.id.id, top.timestamp), (20, 120));
         postbox.transaction(|tx| tx.read_interactively(top)).unwrap();
         assert_eq!(postbox.read(unread).unwrap(), 0);
+    });
+}
+
+#[test]
+fn a_partial_boundary_invalidates_the_thread_list_state() {
+    with_postbox("thread-boundary", |postbox| {
+        let peer = message(1, "").peer;
+        let key = Key::from_i64(peer.to_i64());
+        let store = postbox.value_box().clone();
+        let mut writer = Writer::new();
+        writer.bytes("d", &[1]);
+        writer.object("r", 0, |index| {
+            index.i32("t", 10);
+            index.i64("i", 1);
+        });
+        let row = writer.finish().unwrap();
+        postbox.transaction(|_| store.set(TableSpec::compact(77), &key, &row)).unwrap();
+        let read = |tables: &Tables| tables.threads.list_state(peer);
+        assert_eq!(postbox.read(read).unwrap(), None);
+        let state = ThreadListState { data: vec![1], valid_boundary: None };
+        postbox.transaction(|tx| tx.set_thread_list_state(peer, Some(&state))).unwrap();
+        assert_eq!(postbox.read(read).unwrap(), Some(state));
+    });
+}
+
+#[test]
+fn thread_summaries_keep_legacy_defaults_and_require_both_fields_of_every_tag() {
+    let mut writer = Writer::new();
+    writer.i32("u", 12);
+    writer.nil("h");
+    let summary = ThreadsSummary { unread: 12, ..ThreadsSummary::default() };
+    assert_eq!(ThreadsSummary::decode(writer.bytes_so_far().unwrap()), Some(summary.clone()));
+    writer.objects("ts", |tags| {
+        tags.push(0, |item| {
+            item.i32("t", i32::MIN);
+            item.i32("c", 1);
+        });
+        tags.push(0, |item| item.i32("t", -1));
+    });
+    assert_eq!(ThreadsSummary::decode(&writer.finish().unwrap()), None);
+    let summary = ThreadsSummary { tags: vec![(1 << 31, 1), (u32::MAX, 2)], ..summary };
+    assert_eq!(ThreadsSummary::decode(&summary.encode()), Some(summary));
+    let mut writer = Writer::new();
+    writer.i32("h", 1);
+    assert_eq!(ThreadsSummary::decode(&writer.finish().unwrap()), None);
+}
+
+#[test]
+fn an_incomplete_tag_invalidates_the_thread_summary_until_the_next_update() {
+    with_postbox("thread-summary", |postbox| {
+        let peer = message(1, "").peer;
+        let key = Key::from_i64(peer.to_i64());
+        let store = postbox.value_box().clone();
+        let mut writer = Writer::new();
+        writer.objects("ts", |tags| tags.push(0, |item| item.i32("c", 1)));
+        let row = writer.finish().unwrap();
+        postbox.transaction(|_| store.set(TableSpec::compact(75), &key, &row)).unwrap();
+        let read = |tables: &Tables| tables.threads.summary(peer);
+        assert_eq!(postbox.read(read).unwrap(), None);
+        let state = ThreadListState { data: vec![1], valid_boundary: None };
+        postbox.transaction(|tx| tx.set_thread_list_state(peer, Some(&state))).unwrap();
+        assert_eq!(postbox.read(read).unwrap(), Some(Default::default()));
+        assert_ne!(store.get(TableSpec::compact(75), &key).unwrap(), row);
     });
 }
 

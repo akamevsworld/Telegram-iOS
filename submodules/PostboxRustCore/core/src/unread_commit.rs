@@ -38,8 +38,8 @@ fn single_bits(tags: i32) -> impl Iterator<Item = i32> {
     (0..31).map(|bit| 1 << bit).filter(move |tag| tags & tag != 0)
 }
 
-fn thread_states(summary: Option<ThreadsSummary>) -> PeerReadStates {
-    let count = i32::from(summary.is_some_and(|summary| summary.has_unmuted_unread));
+fn thread_states(summary: Option<&ThreadsSummary>) -> PeerReadStates {
+    let count = summary.map_or(0, ThreadsSummary::effective_unread_count);
     let position = ReadPosition::Ids { incoming: 0, outgoing: 1, known: 0 };
     PeerReadStates::from([(0, ReadState { position, count, is_marked_unread: false })])
 }
@@ -214,7 +214,7 @@ impl Tables {
 
     fn counted_states(&self, peer: PeerId) -> Option<PeerReadStates> {
         if self.counts_threads(peer) {
-            Some(thread_states(self.threads.summary(peer)))
+            Some(thread_states(self.threads.summary(peer).as_ref()))
         } else {
             self.history.read_states.get(peer)
         }
@@ -265,10 +265,10 @@ impl UnreadCommit<'_> {
         let counts_threads = tables.counts_threads(peer) && !tables.shows_as_regular_chat(peer);
         let counted_threads = self.thread_uses.get(&peer).map_or(counts_threads, |uses_threads| !uses_threads);
         let read_states = || tables.history.read_states.get(peer).unwrap_or_default();
-        let current = if counts_threads { thread_states(tables.threads.summary(peer)) } else { read_states() };
+        let summary = if counts_threads || counted_threads { tables.threads.summary(peer) } else { None };
+        let current = if counts_threads { thread_states(summary.as_ref()) } else { read_states() };
         let previous = if counted_threads {
-            let previous = changes.threads.previous_summaries.get(&peer).copied();
-            thread_states(previous.or_else(|| tables.threads.summary(peer)))
+            thread_states(changes.threads.previous_summaries.get(&peer).or(summary.as_ref()))
         } else {
             self.read_states.get(&peer).cloned().unwrap_or_else(read_states)
         };
