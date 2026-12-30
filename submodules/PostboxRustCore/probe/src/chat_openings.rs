@@ -1,3 +1,5 @@
+use std::fs;
+
 use postbox_core::chat_list::ChatInclusion;
 use postbox_core::complete_history::CompleteHistory;
 use postbox_core::counters::{CounterKey, REACTION};
@@ -9,14 +11,28 @@ use postbox_core::holes::{HolePlace, ALL_IDS};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::interface_states::InterfaceState;
 use postbox_core::message::StoredMessage;
-use postbox_core::postbox::{Error, Transaction};
+use postbox_core::postbox::{copy_database, Error, Transaction};
 use postbox_core::read_states::{unread_count, ReadState};
 use postbox_core::view::{CombinedPart, ViewKey};
 use serde_json::{json, Value};
 
 use crate::fixtures::{cached_data, text_message};
+use crate::media_files::in_folder;
 use crate::objects::{value, DATED_SETTINGS, PEER, TAG};
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
+
+fn blocked_copy(root: &str) -> Vec<Value> {
+    let target = format!("{root}/copy");
+    let source = format!("{root}/db/row");
+    let blocked = format!("{target}/db");
+    fs::create_dir(format!("{root}/db")).expect("database folder");
+    fs::create_dir(&target).expect("copy folder");
+    fs::write(&source, [0xa1]).expect("original row");
+    fs::write(&blocked, [0xb2]).expect("occupied destination");
+    let status = if copy_database(root, &target).is_err() { "error" } else { "open" };
+    let read = |path| hex(&fs::read(path).expect("fixture file"));
+    vec![json!(status), json!(read(source)), json!(read(blocked))]
+}
 
 fn peer(value: &Value) -> PeerId {
     PeerId::from_i64(text(value).parse().expect("peer id"))
@@ -230,6 +246,7 @@ impl Probe {
 
     pub fn audited_operations(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         match text(&op[1]) {
+            "copy" => Ok(in_folder(&self.directory, "opaudit-copy", blocked_copy)),
             "tx" => self.run_steps(&op[2..], audited_step),
             "pending" => self.run_steps(&op[2..], step),
             "history" => {

@@ -4,11 +4,14 @@ use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
+use postbox_sqlite::volume::clone_file;
+
 use crate::additional_chats::AdditionalChatTable;
 use crate::chat_list::{ChatChanges, ChatListTables};
 use crate::collections::{CollectionChanges, CollectionId, CollectionTables, Item};
 use crate::contact_imports::ContactImportTable;
 use crate::entry_table::EntryTable;
+use crate::files::private;
 use crate::history::{HistoryTables, MessageChanges};
 use crate::host::{Host, Object};
 use crate::ids::PeerId;
@@ -260,7 +263,19 @@ pub fn copy_database(base_path: &str, target_path: &str) -> io::Result<()> {
     fs::create_dir_all(&target)?;
     for file in fs::read_dir(database_folder(base_path))? {
         let file = file?;
-        fs::copy(file.path(), Path::new(&target).join(file.file_name()))?;
+        let destination = Path::new(&target).join(file.file_name());
+        let mut source = fs::File::open(file.path())?;
+        let metadata = source.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a database file"));
+        }
+        if destination.to_str().is_some_and(|path| clone_file(&source, path)) {
+            continue;
+        }
+        // Like FileManager.copyItem, fail if the name is already in use, even by another copy.
+        let mut output = private(&mut fs::OpenOptions::new()).write(true).create_new(true).open(destination)?;
+        io::copy(&mut source, &mut output)?;
+        output.set_permissions(metadata.permissions())?;
     }
     Ok(())
 }

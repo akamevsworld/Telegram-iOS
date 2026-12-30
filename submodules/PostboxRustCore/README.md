@@ -28,7 +28,7 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
 - in `peeraudit`, `peergaps` and `states` the tests pass, except those that compare objects of Swift or reach into its tables;
 - all of `peer_boundaries`, `tags`, `tagextra`, `taggaps`, `tableextra` and `global` passes, in `tagaudit` and `taglast` the tests pass, except those that compare objects of Swift or reach into its tables, and except `taglast::custom_tag_summaries_…`, see below;
 - all of `history`, `anchor`, `holdback`, `windows`, `drafts` and `watchers` passes, in `replay` all but the test that looks at entries of Swift that aren't rendered yet, in `viewgaps` all but `combined_histories_…`, see below;
-- in `opaudit` and `postgaps` the tests pass, except three: copying a database next to files of an earlier copy, `transactionSignal` and `loadedPeerWithId`;
+- in `opaudit` and `postgaps` the tests pass, except for `transactionSignal` and `loadedPeerWithId`;
 - all of `holes`, `interestedge` and `spaces` passes, in `index` and `rulegaps` the tests that ask for the Swift rules alone, see below;
 - in `phase2_history_misc_d` the tests pass, except ten, which look at objects of Swift or count the reads of one of its tables;
 - in `phase2_index_counters_c` the tests pass, except 32 that read the decisions of the Lean rules or their bindings;

@@ -18,7 +18,7 @@ use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
 use postbox_core::operation_log::{LogEntryUpdate, MergedIndexUpdate, MergedLogView};
 use postbox_core::peer_views::PeerView;
-use postbox_core::postbox::{Error, Postbox, Tables, Transaction};
+use postbox_core::postbox::{copy_database, Error, Postbox, Tables, Transaction};
 use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
@@ -112,6 +112,29 @@ fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
     check(&mut postbox);
     drop(postbox);
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn copying_a_database_never_overwrites_an_existing_file() {
+    let root = env::temp_dir().join(format!("postbox-copy-{}", process::id()));
+    fs::create_dir(&root).unwrap();
+    let target = root.join("copy");
+    let source = root.join("db/row");
+    let previous = target.join("db/row");
+    let copy = || copy_database(root.to_str().unwrap(), target.to_str().unwrap());
+    fs::create_dir(root.join("db")).unwrap();
+    fs::write(&source, [1]).unwrap();
+    copy().unwrap();
+    fs::write(&source, [2]).unwrap();
+    let result = copy();
+    assert_eq!(fs::read(&previous).unwrap(), [1]);
+    assert_eq!(fs::read(&source).unwrap(), [2]);
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    fs::rename(&previous, target.join("db/other")).unwrap();
+    copy().unwrap();
+    assert_eq!(fs::read(previous).unwrap(), [2]);
+    assert_eq!(fs::read(target.join("db/other")).unwrap(), [1]);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
