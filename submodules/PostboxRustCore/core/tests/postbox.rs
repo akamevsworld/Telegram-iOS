@@ -493,6 +493,32 @@ fn a_commit_that_deletes_and_adds_leaves_no_gap_in_an_open_chat() {
 }
 
 #[test]
+fn tagged_albums_stay_between_the_anchor_and_the_history_bounds() {
+    for (name, time, expanded, tagged) in [
+        ("before-epoch", -30, vec![2], vec![]),
+        ("across-epoch", -10, vec![2], vec![2]),
+        ("after-epoch", 10, vec![1, 2], vec![2]),
+    ] {
+        with_postbox(name, |postbox| {
+            let mut older = message(1, "");
+            older.timestamp = time;
+            older.data.grouping_key = Some(88);
+            let mut anchor = message(2, "");
+            anchor.timestamp = time + 10;
+            anchor.data.grouping_key = Some(88);
+            anchor.data.tags = 1;
+            let request = album_request(HistoryAnchor::Message(anchor.index().unwrap().id), 12);
+            postbox.transaction(|tx| tx.add_messages(vec![older, anchor]).len()).unwrap();
+            let mut shown = |request| postbox.read(|tables| window(&HistoryView::new(tables, request))).unwrap().0;
+            assert_eq!(shown(request), expanded);
+            let mut latest = album_request(HistoryAnchor::Latest, 12);
+            latest.completes_groups = false;
+            assert_eq!(shown(latest), tagged);
+        });
+    }
+}
+
+#[test]
 fn a_view_with_whole_albums_still_knows_of_earlier_messages_after_a_deletion() {
     with_postbox("albums", |postbox| {
         add_tagged(postbox, 1..=20, |_| None);

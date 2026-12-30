@@ -201,21 +201,41 @@ impl HistoryInput {
         is_later: bool,
         limit: usize,
     ) -> Vec<StoredMessage> {
-        let completes_groups = self.location.is_stored()
-            && match self.space {
-                HoleSpace::Everywhere => false,
-                HoleSpace::Tag(_) => self.completes_groups,
-                HoleSpace::Custom(..) => true,
-            };
+        self.fetch_to(tables, space, start, is_later, None, limit)
+    }
+
+    pub(crate) fn fetch_to(
+        &self,
+        tables: &Tables,
+        space: HistorySpace,
+        start: Start,
+        is_later: bool,
+        end: Option<MessageIndex>,
+        limit: usize,
+    ) -> Vec<StoredMessage> {
+        let tagged = self.location.is_stored() && self.space != HoleSpace::Everywhere;
+        let completes_groups = tagged && (self.completes_groups || matches!(self.space, HoleSpace::Custom(..)));
+        // The lower bound is at timestamp zero. From a pre-epoch anchor the scan towards it goes forward.
+        let bounds = start.index.zip(end).filter(|_| tagged);
+        let is_later = bounds.map_or(is_later, |(from, to)| from < to);
+        let in_range = |index| bounds.is_none_or(|(from, to)| (from.min(to)..=from.max(to)).contains(&index));
         let from = Start { is_inclusive: start.is_inclusive || completes_groups, ..start };
         let past_edge = limit + usize::from(completes_groups && !start.is_inclusive);
         let indices = self.indices(tables, space, from, is_later, past_edge);
-        let mut messages: Vec<_> = indices.into_iter().filter_map(|index| tables.history.get(index)).collect();
+        let mut messages: Vec<_> = indices
+            .into_iter()
+            .filter(|index| in_range(*index))
+            .filter_map(|index| tables.history.get(index))
+            .collect();
         if !completes_groups {
             return messages;
         }
         let is_within = |message: &StoredMessage| {
-            start.index.is_none_or(|start_index| match message.index.cmp(&start_index) {
+            let index = message.index;
+            if let Some((from, to)) = bounds {
+                return in_range(index) && index != to && (start.is_inclusive || index != from);
+            }
+            start.index.is_none_or(|start_index| match index.cmp(&start_index) {
                 std::cmp::Ordering::Equal => start.is_inclusive,
                 order => order.is_gt() == is_later,
             })
