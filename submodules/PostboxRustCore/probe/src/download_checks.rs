@@ -190,9 +190,17 @@ pub fn parts(directory: &str, op: &[Value]) -> Vec<Value> {
     }
     let row = |window: &Value| {
         let range = long(&window[0])..long(&window[1]);
-        let content = media.files.read(id, range.clone()).filter(|content| !content.is_empty());
-        let plain = media.plain_part(id, range).filter(|content| !content.is_empty());
-        let limited = content.map(|content| content[..content.len().min(long(&window[2]) as usize)].to_vec());
+        let limit = long(&window[2]).clamp(0, 1024) as usize;
+        let limited = if limit == 0 {
+            Some(Vec::new())
+        } else {
+            media.files.read(id, range.clone()).filter(|content| !content.is_empty()).map(|mut content| {
+                content.truncate(limit);
+                content
+            })
+        };
+        // Swift can return a plain partial file handle with a zero-length range.
+        let plain = media.plain_part(id, range).filter(|content| is_partial || !content.is_empty());
         json!([optional(limited), optional(plain)])
     };
     let mut output: Vec<_> = list(&op[5]).iter().map(row).collect();
@@ -202,6 +210,22 @@ pub fn parts(directory: &str, op: &[Value]) -> Vec<Value> {
         output.push(json!([optional(media.files.read(id, 1..4)), optional(linked.read_all()), linked.is_encrypted()]));
     }
     output
+}
+
+#[test]
+fn window_limits_and_empty_partial_ranges() {
+    let root = std::env::temp_dir().join(format!("postbox-window-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let data = "ab".repeat(1025);
+    let windows = [[1, 1, 1], [1, 1, 0], [0, 1, -1], [1025, 1026, 0], [0, 1025, 1025]];
+    let op = json!(["mediaextra", "window", false, data, true, windows]);
+    let rows = parts(root.to_str().unwrap(), list(&op));
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(rows[0], json!([null, ""]));
+    assert_eq!(rows[1], json!(["", ""]));
+    assert_eq!(rows[2], json!(["", "ab"]));
+    assert_eq!(rows[3], json!(["", null]));
+    assert_eq!(rows[4], json!(["ab".repeat(1024), data]));
 }
 
 pub fn retried(directory: &str, op: &[Value]) -> Vec<Value> {
