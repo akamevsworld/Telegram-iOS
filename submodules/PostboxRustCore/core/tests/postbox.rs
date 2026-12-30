@@ -294,6 +294,70 @@ fn an_own_message_that_was_scheduled_becomes_read() {
 }
 
 #[test]
+fn confirming_tag_summaries_keeps_the_previous_thread_pending() {
+    use postbox_core::tag_summaries::TagSummaryKey;
+
+    with_postbox("tag-confirm", |postbox| {
+        let key = TagSummaryKey {
+            peer: PeerId { namespace: 0, id: 713 },
+            namespace: 0,
+            tag: 0,
+            thread: Some(256),
+            custom_tag: None,
+        };
+        let tagged = TagSummaryKey { custom_tag: Some(vec![1]), ..key.clone() };
+        let previous = TagSummaryKey { thread: Some(255), ..tagged.clone() };
+        postbox
+            .transaction(|tx| {
+                for entry in [&previous, &key, &tagged] {
+                    tx.invalidate_tag_summary(entry);
+                }
+            })
+            .unwrap();
+        postbox.transaction(|tx| tx.confirm_custom_tag_summaries(&key)).unwrap();
+        postbox
+            .transaction(|tx| {
+                let summaries = &tx.tables().history.summaries;
+                assert!(summaries.invalidated(&previous).is_some());
+                assert!(summaries.invalidated(&key).is_none());
+                assert!(summaries.invalidated(&tagged).is_none());
+            })
+            .unwrap();
+    });
+}
+
+#[test]
+fn custom_tags_stay_within_the_requested_prefix() {
+    use postbox_core::tag_summaries::TagSummaryKey;
+
+    with_postbox("tag-prefix", |postbox| {
+        let key = |namespace, thread| TagSummaryKey {
+            peer: PeerId { namespace: 0, id: 713 },
+            namespace,
+            tag: 0,
+            thread,
+            custom_tag: None,
+        };
+        postbox
+            .transaction(|tx| {
+                for (namespace, thread, tag) in [(0, None, 1), (1, Some(255), 2), (1, Some(256), 3)] {
+                    let tagged = TagSummaryKey { custom_tag: Some(vec![tag]), ..key(namespace, thread) };
+                    tx.replace_tag_summary(&tagged, 1, 10);
+                }
+            })
+            .unwrap();
+        postbox
+            .transaction(|tx| {
+                let summaries = &tx.tables().history.summaries;
+                assert_eq!(summaries.custom_tags(&key(1, Some(256))), [vec![3]]);
+                assert!(summaries.custom_tags(&key(1, Some(257))).is_empty());
+                assert_eq!(summaries.custom_tags(&key(1, None)), [vec![2], vec![3]]);
+            })
+            .unwrap();
+    });
+}
+
+#[test]
 fn a_message_with_a_new_time_is_still_found() {
     with_postbox("retimed", |postbox| {
         for (id, flags) in [(1, 0), (2, flags::INCOMING)] {
