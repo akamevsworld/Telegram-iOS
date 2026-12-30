@@ -241,6 +241,21 @@ pub use library::{fill_random, hmac_sha256, md5};
 
 pub fn aes256_ctr(key: &[u8; 32], counter: &[u8; 16], skip: usize, data: &mut [u8]) -> bool {
     assert!(skip < 16, "at most a part of the first block is skipped");
-    library::Cipher::new(key, counter)
-        .is_some_and(|mut cipher| cipher.apply(&mut [0; 16][..skip]) && cipher.apply(data))
+    let apply = |counter: &[u8; 16], skip: usize, data: &mut [u8]| {
+        library::Cipher::new(key, counter)
+            .is_some_and(|mut cipher| cipher.apply(&mut [0; 16][..skip]) && cipher.apply(data))
+    };
+    #[cfg(target_vendor = "apple")]
+    {
+        // CommonCrypto increments only the low 64 bits. A slice can cross that boundary at most once.
+        let start = u128::from_be_bytes(*counter);
+        let blocks = (1_u128 << 64) - (start & u128::from(u64::MAX));
+        let remaining = blocks * 16 - skip as u128;
+        if remaining < data.len() as u128 {
+            let (before, after) = data.split_at_mut(remaining as usize);
+            let next = start.wrapping_add(blocks).to_be_bytes();
+            return apply(counter, skip, before) && apply(&next, 0, after);
+        }
+    }
+    apply(counter, skip, data)
 }
