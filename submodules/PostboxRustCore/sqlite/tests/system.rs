@@ -46,6 +46,19 @@ fn the_counter_carries_over_all_its_bytes_and_large_data_is_one_stream() {
 }
 
 #[test]
+fn counter_carry_advances_the_upper_half_after_a_partial_block() {
+    let key = [7; 32];
+    let next = 8_u128 << 64;
+    let mut expected = [0; 16];
+    assert!(aes256_ctr(&key, &next.to_be_bytes(), 0, &mut expected));
+    for skip in 0..16 {
+        let mut data = [0; 48];
+        assert!(aes256_ctr(&key, &(next - 2).to_be_bytes(), skip, &mut data[..48 - skip]));
+        assert_eq!(data[32 - skip..48 - skip], expected);
+    }
+}
+
+#[test]
 fn random_bytes_differ() {
     let mut parts = [[0; 32]; 2];
     assert!(parts.iter_mut().all(|part| fill_random(part)));
