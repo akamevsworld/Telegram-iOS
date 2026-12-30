@@ -113,7 +113,7 @@ impl LoadedHistory {
             return Vec::new();
         }
         self.input
-            .fetch(tables, space, start, is_later, limit)
+            .fetch_to(tables, space, start, is_later, Some(if is_later { last } else { first }), limit)
             .into_iter()
             .map(Box::new)
             .map(HistoryEntry::new)
