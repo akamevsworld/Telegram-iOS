@@ -206,6 +206,12 @@ impl MediaLeases {
         private_folder(&folder).ok()?;
         let path = format!("{folder}/{file_name}");
         let copied = if is_decrypted { reader.export(&path) } else { reader.copy_plain_file(&path) };
+        // An APFS clone inherits the source's mode, even inside a private folder.
+        #[cfg(unix)]
+        let copied = copied.and_then(|()| {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        });
         let item = Item { folder, path, is_decrypted, leases: 0, remove_at: None };
         if copied.is_err() {
             remove_folders([item]);

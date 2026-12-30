@@ -4,6 +4,29 @@ use std::{env, fs, process, thread};
 use postbox_core::media_files::{MediaEncryption, Opened};
 use postbox_core::metadata::MediaEncryptionKey;
 
+#[cfg(unix)]
+#[test]
+fn a_plain_media_lease_has_private_permissions_without_changing_the_source() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use postbox_core::media_contents::MediaContents;
+    use postbox_core::media_leases::MediaLeases;
+
+    let folder = env::temp_dir().join(format!("postbox-lease-mode-{}", process::id()));
+    fs::create_dir(&folder).unwrap();
+    let leases = MediaLeases::new(folder.join("leases").to_str().unwrap().to_owned(), Duration::ZERO);
+    let source = folder.join("source");
+    fs::write(&source, b"photo").unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+    let lease = leases.lease(&MediaContents::default(), source.to_str().unwrap(), "photo.jpg").unwrap();
+    let mode = |path: &str| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(lease.path()), 0o600);
+    assert_eq!(mode(source.to_str().unwrap()), 0o644);
+    drop(lease);
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn two_writes_of_one_file_at_the_same_time_leave_a_whole_file() {
     let folder = env::temp_dir().join(format!("postbox-two-writes-{}", process::id()));
