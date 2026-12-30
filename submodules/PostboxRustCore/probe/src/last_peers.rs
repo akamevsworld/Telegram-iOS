@@ -7,16 +7,16 @@ use postbox_core::view::{CombinedPart, CombinedView, ContactSelection, ViewKey};
 use serde_json::{json, Value};
 
 use crate::fixtures::text_message;
-use crate::objects::{value, PEER, PRESENCE};
+use crate::objects::{value, LAST_PEER, LAST_PRESENCE};
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
 
 fn step(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
     let peer = PeerId::from_i64(long(&a[1]));
     let message = |namespace: &Value, id: i32| MessageId { peer, namespace: int(namespace), id };
     match text(&a[0]) {
-        "peer" => tx.update_peer(peer, |_| Some(PEER.object(&json!([a[1], a[2]])))),
+        "peer" => tx.update_peer(peer, |_| Some(LAST_PEER.object(&json!([a[1], a[2]])))),
         "contacts" => tx.replace_contacts((a[2] == true).then_some(peer).into_iter().collect()),
-        "presence" => tx.set_presence(peer, PRESENCE.object(&a[2])),
+        "presence" => tx.set_presence(peer, LAST_PRESENCE.object(&a[2])),
         "group" => {
             let group = a[2].as_i64().map(|_| int(&a[2]));
             let included = |group| ChatInclusion::Included { group, pin: None, minimum: Some(10) };
