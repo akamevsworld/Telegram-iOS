@@ -30,6 +30,7 @@ const fn class(name: &str, fields: &'static [(&'static str, Kind)]) -> Class {
 
 pub const PEER: Class =
     class("FixturePeer", &[("i", Long), ("t", Text), ("c", Long), ("a", Long), ("o", Flag), ("f", Flag)]);
+pub const LAST_PEER: Class = class("LastPeer", &[("i", Long), ("n", Text)]);
 pub const EXTRA_PEER: Class = class("AuditExtraPeer", &[("i", Long), ("a", Long)]);
 pub const TIMING_PEER: Class = class("TimingPeer", &[("i", Long), ("t", Long)]);
 pub const IDENTITY_PEER: Class = class(
@@ -50,6 +51,7 @@ pub const IDENTITY_PEER: Class = class(
 pub const CACHED_DATA: Class = class("FixtureCachedPeerData", &[("p", Longs), ("ap", Long), ("an", Int), ("ai", Int)]);
 pub const IDENTITY_CACHE: Class = class("IdentityCache", &[("p", Longs), ("m", Longs)]);
 pub const PRESENCE: Class = class("ProbePresence", &[("v", Int)]);
+pub const LAST_PRESENCE: Class = class("LastPresence", &[("v", Int)]);
 pub const IDENTITY_PRESENCE: Class = class("IdentityPresence", &[("i", Int)]);
 pub const SETTINGS: Class = class("ProbePeerSettings", &[("v", Int), ("r", Int)]);
 pub const DATED_SETTINGS: Class = class("PostgapsSettings", &[("v", Int), ("d", Int)]);
@@ -80,14 +82,16 @@ pub const LIST_REVISION: Class = class("P3FmtUnorderedMeta", &[("r", Int)]);
 pub const ACCOUNT_STATE: Class = class("P3FmtRawState", &[("s", Int)]);
 pub const MUTED_SETTINGS: Class = class("P3FmtNotifSettings", &[("m", Flag)]);
 
-const CLASSES: [Class; 36] = [
+const CLASSES: [Class; 38] = [
     PEER,
+    LAST_PEER,
     EXTRA_PEER,
     TIMING_PEER,
     IDENTITY_PEER,
     CACHED_DATA,
     IDENTITY_CACHE,
     PRESENCE,
+    LAST_PRESENCE,
     IDENTITY_PRESENCE,
     SETTINGS,
     DATED_SETTINGS,
