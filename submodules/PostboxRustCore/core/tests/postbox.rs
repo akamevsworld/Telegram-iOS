@@ -556,6 +556,13 @@ fn a_page_of_calls_keeps_both_neighbors_outside_the_window() {
                 }
             })
             .unwrap();
+
+        // After deleting both visible calls, the replacement page [3, 4] still has a neighbour.
+        let open = |tables: &Tables| {
+            GlobalTagView::new(tables, GlobalTagKey { tag: 1, position: MessageIndex::HIGHEST, count: 2 })
+        };
+        let earlier = shown_after(postbox, open, GlobalTagView::earlier, |tx| tx.delete_messages(&ids(5..=6), |_| ()));
+        assert_eq!(earlier, Some(indices[2]));
     });
 }
 

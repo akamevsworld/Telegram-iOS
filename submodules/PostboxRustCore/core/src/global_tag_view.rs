@@ -139,7 +139,9 @@ impl GlobalTagView {
         let anchor = self.rows.last().map(GlobalTagRow::index).or(self.later);
         let mut entries: Vec<GlobalTagRow> = Vec::new();
         let later = self.later.map(|later| table.later(tag, Some(later.predecessor()), count));
-        let earlier = self.earlier.map(|earlier| table.earlier(tag, Some(earlier.successor()), count));
+        // Replacing the whole page also needs one row for its earlier boundary.
+        let earlier_count = count.saturating_add(usize::from(self.rows.is_empty()));
+        let earlier = self.earlier.map(|earlier| table.earlier(tag, Some(earlier.successor()), earlier_count));
         for entry in later.into_iter().chain(earlier).flatten() {
             entries.extend(tables.global_tag_row(entry));
         }
