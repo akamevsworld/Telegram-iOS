@@ -122,12 +122,12 @@ impl GlobalTagTable {
         let rest = count - entries.len() + 1;
         let mut later = self.entries(&global_key(tag, index).predecessor(), &bound.successor(), rest);
         let upper = if later.len() >= rest { later.pop() } else { None };
-        if let Some(last) = entries.last().filter(|_| entries.len() + later.len() < count) {
-            let mut more = self.earlier(tag, Some(last.index()), count - entries.len() - later.len() + 1);
-            if more.len() > count - entries.len() + later.len() {
-                lower = more.pop();
-            }
-            entries.extend(more);
+        let earlier_count = count - later.len();
+        if let Some(next) = lower.filter(|_| entries.len() < earlier_count) {
+            // The old boundary is now in the window. Read one extra row for its replacement.
+            entries.push(next);
+            entries.extend(self.earlier(tag, Some(next.index()), earlier_count - entries.len() + 1));
+            lower = if entries.len() > earlier_count { entries.pop() } else { None };
         }
         entries.reverse();
         entries.extend(later);
