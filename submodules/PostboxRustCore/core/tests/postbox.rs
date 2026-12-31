@@ -8,6 +8,7 @@ use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
 use postbox_core::collections::{CollectionId, Item, ItemIndex, SearchQuery};
 use postbox_core::entry_table::MasterClientView;
+use postbox_core::global_tag_view::{GlobalTagKey, GlobalTagView};
 use postbox_core::history_input::HistoryLocation;
 use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
 use postbox_core::holes::HoleSpace;
@@ -518,6 +519,50 @@ fn both_halves_of_an_open_album_show_it_whole_again() {
             });
             assert_eq!(shown, [id]);
         }
+    });
+}
+
+#[test]
+fn a_page_of_calls_keeps_both_neighbors_outside_the_window() {
+    with_postbox("calls", |postbox| {
+        let calls: Vec<_> = (1..=6)
+            .map(|id| {
+                let mut call = message(id, "call");
+                call.data.global_tags = 1;
+                call
+            })
+            .collect();
+        let mut indices = vec![MessageIndex::LOWEST];
+        indices.extend(calls.iter().map(|call| call.index().unwrap()));
+        postbox
+            .transaction(|tx| tx.replace_global_tag_hole(1, MessageIndex::HIGHEST, Some(MessageIndex::LOWEST), calls))
+            .unwrap();
+        postbox
+            .read(|tables| {
+                for (i, &position) in indices.iter().chain([&MessageIndex::HIGHEST]).enumerate() {
+                    for count in 1..=indices.len() + 1 {
+                        let page = GlobalTagView::new(tables, GlobalTagKey { tag: 1, position, count });
+                        let start = i.saturating_sub(count / 2).min(indices.len().saturating_sub(count));
+                        let end = (start + count).min(indices.len());
+                        let rows: Vec<_> = page.rows().iter().map(|row| row.index()).collect();
+                        assert_eq!(rows, indices[start..end], "anchor {i}, count {count}");
+                        assert_eq!(
+                            page.earlier(),
+                            start.checked_sub(1).map(|j| indices[j]),
+                            "anchor {i}, count {count}"
+                        );
+                        assert_eq!(page.later(), indices.get(end).copied(), "anchor {i}, count {count}");
+                    }
+                }
+            })
+            .unwrap();
+
+        // After deleting both visible calls, the replacement page [3, 4] still has a neighbour.
+        let open = |tables: &Tables| {
+            GlobalTagView::new(tables, GlobalTagKey { tag: 1, position: MessageIndex::HIGHEST, count: 2 })
+        };
+        let earlier = shown_after(postbox, open, GlobalTagView::earlier, |tx| tx.delete_messages(&ids(5..=6), |_| ()));
+        assert_eq!(earlier, Some(indices[2]));
     });
 }
 
